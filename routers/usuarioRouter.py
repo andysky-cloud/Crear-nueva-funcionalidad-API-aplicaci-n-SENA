@@ -1,0 +1,68 @@
+from flask import request, jsonify
+from app import api
+from flask_jwt_extended import create_access_token, jwt_required
+from controllers.usuarioController import UsuarioController
+from controllers.passwordController import solicitar_recuperacion, restablecer_contrasena
+
+@api.route('/api/auth/forgot-password', methods=['POST'])
+def forgot_password():
+    data = request.get_json() or {}
+    correo = data.get('correo', '').strip().lower()
+    if not correo:
+        return jsonify({"error": "Se requiere correo"}), 400
+    try:
+        solicitar_recuperacion(correo)
+    except Exception as e:
+        api.logger.exception("No se pudo enviar el correo de recuperación")
+        return jsonify({"error": str(e)}), 500
+    return jsonify({"mensaje": "Si el correo está registrado, recibirás un enlace de recuperación."}), 200
+
+@api.route('/api/auth/reset-password', methods=['POST'])
+def reset_password():
+    data = request.get_json() or {}
+    token, password = data.get('token'), data.get('password')
+    if not token or not password or len(password) < 8:
+        return jsonify({"error": "Envía token y una contraseña de al menos 8 caracteres."}), 400
+    resultado, status = restablecer_contrasena(token, password)
+    return jsonify(resultado), status
+
+@api.route('/api/usuarios', methods=['POST'])
+def registrarUsuario():
+    if request.content_type and 'multipart/form-data' in request.content_type:
+        data = request.form.to_dict()
+        fileFoto = request.files.get('fileFoto')
+    else:
+        data = request.get_json() or {}
+        fileFoto = None
+
+    resultado, status_code = UsuarioController.registrarUsuario(data, fileFoto)
+    return jsonify(resultado), status_code
+
+@api.route('/api/auth/login', methods=['POST'])
+def login():
+    data = request.get_json() or {}
+    username = data.get('username')
+    password = data.get('password')
+
+    if not username or not password:
+        return jsonify({"error": "Se requiere username y password"}), 400
+
+    resultado = UsuarioController.validarCredenciales(username, password)
+    if isinstance(resultado, tuple):
+        return jsonify(resultado[0]), resultado[1]
+
+    usuario = resultado
+    #crear el token
+    tokenAcceso=create_access_token(identity=str(usuario.idUsuario))
+
+    return jsonify({
+        "mensaje": "Inicio de sesión exitoso",
+        "tokenAcceso": tokenAcceso,
+        "usuario": usuario.toDict()
+    }), 200
+
+@api.route('/api/usuarios', methods=['GET'])
+@jwt_required()
+def consultar_usuarios():
+    resultado, statusCode = UsuarioController.consultarUsuarios()
+    return jsonify(resultado), statusCode
